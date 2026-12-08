@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boxes in Boxes</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1e1d1a; color: #8a8678; font: 12px/1.4 monospace; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  canvas { touch-action: none; display: block; cursor: pointer; }
+  footer { margin-top: 8px; text-align: center; max-width: 90vw; }
+  footer a { color: #c8c2b0; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<footer>
+  Boxes in Boxes, a SPLORR!! game by TheGrumpyGameDev. Font m5x7 by Daniel Linssen (CC0).
+  Made in Odin by an AI agent (Claude Code) at the author's direction.<br>
+  <a href="https://thegrumpygamedev.itch.io/">itch.io</a> · <a href="https://playdeezgames.github.io/oeuvre-of-splorr/">more games</a>
+</footer>
+<script type="text/javascript" src="odin.js"></script>
+<script>
+  // Logical size matches LOGICAL_W / LOGICAL_H in game/game.odin. The backing store is drawn at the zoom,
+  // so shapes are smooth while the bitmap text stays crisp at a whole-number scale.
+  const W = 240, H = 192;
+  const cv = document.getElementById("screen");
+  const ctx = cv.getContext("2d");
+  let zoom = 1;
+  const css = (rgb) => "#" + (rgb >>> 0).toString(16).padStart(6, "0");
+
+  const fit = () => {
+    zoom = Math.max(1, Math.floor(Math.min(innerWidth / W, (innerHeight - 56) / H))); // room for the footer
+    cv.width = W * zoom; cv.height = H * zoom;
+    cv.style.width = W * zoom + "px"; cv.style.height = H * zoom + "px";
+    ctx.setTransform(zoom, 0, 0, zoom, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+  };
+  addEventListener("resize", fit);
+  fit();
+
+  // Bitmap font: m5x7, ASCII 32..126 in a 16x6 grid of 8x9 cells, 7 rows above the baseline.
+  const FONT_W = 8, FONT_H = 9, FONT_BASE = 7;
+  const font = new Image();
+  font.src = "font.png";
+  const fontAdvance = [];
+  const fontTinted = new Map();
+  font.onload = () => {
+    const probe = document.createElement("canvas");
+    probe.width = font.width; probe.height = font.height;
+    const pc = probe.getContext("2d");
+    pc.drawImage(font, 0, 0);
+    const px = pc.getImageData(0, 0, font.width, font.height).data;
+    for (let i = 0; i < 95; i++) {
+      const cx = (i % 16) * FONT_W, cy = Math.floor(i / 16) * FONT_H;
+      let right = -1;
+      for (let x = 0; x < FONT_W; x++)
+        for (let y = 0; y < FONT_H; y++)
+          if (px[((cy + y) * font.width + cx + x) * 4 + 3] > 0) right = Math.max(right, x);
+      fontAdvance[i] = right < 0 ? 3 : right + 2; // ink plus one pixel of spacing
+    }
+  };
+  const glyph = (ch) => { const i = ch.charCodeAt(0) - 32; return i >= 0 && i < 95 ? i : 0; };
+  const measure = (str, scale) => {
+    if (!fontAdvance.length) return str.length * 5 * scale; // before the font decodes: a fair guess
+    let w = 0;
+    for (const ch of str) w += fontAdvance[glyph(ch)] * scale;
+    return w;
+  };
+  const tintedFont = (rgb) => {
+    let c = fontTinted.get(rgb);
+    if (!c) {
+      c = document.createElement("canvas");
+      c.width = font.width; c.height = font.height;
+      const g = c.getContext("2d");
+      g.drawImage(font, 0, 0);
+      g.globalCompositeOperation = "source-in";
+      g.fillStyle = css(rgb);
+      g.fillRect(0, 0, c.width, c.height);
+      fontTinted.set(rgb, c);
+    }
+    return c;
+  };
+  const drawBitmapText = (x, y, str, rgb, scale, centered) => {
+    if (!fontAdvance.length) return; // font not decoded yet
+    const width = measure(str, scale);
+    let px = Math.round(centered ? x - width / 2 : x);
+    px = Math.max(1, Math.min(px, W - 1 - width)); // keep the text on screen
+    const top = Math.round(y) - FONT_BASE * scale;
+    const sheet = tintedFont(rgb);
+    for (const ch of str) {
+      const i = glyph(ch);
+      ctx.drawImage(sheet, (i % 16) * FONT_W, Math.floor(i / 16) * FONT_H, FONT_W, FONT_H,
+                    px, top, FONT_W * scale, FONT_H * scale);
+      px += fontAdvance[i] * scale;
+    }
+  };
+
+  // --- Shapes ---------------------------------------------------------------------------------
+  const quad = (x1, y1, x2, y2, x3, y3, x4, y4, rgb, alpha) => {
+    ctx.globalAlpha = alpha; ctx.fillStyle = css(rgb);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.lineTo(x4, y4); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1;
+  };
+
+  // --- Sound ----------------------------------------------------------------------------------
+  // Order matches `Sound` in game/game.odin. Each is a wave and a list of [Hz, seconds]; noise is a burst.
+  const SOUNDS = [
+    { wave: "triangle", notes: [[180, 0.05]], gain: 0.10 },                        // Pick
+    { wave: "sine", notes: [[90, 0.09], [70, 0.08]], gain: 0.20 },                 // Drop (a thud)
+    { wave: "triangle", notes: [[140, 0.06], [110, 0.08]], gain: 0.08 },           // Miss
+    { noise: 0.07, filter: 900, gain: 0.25 },                                      // Flap
+    { noise: 0.30, filter: 2600, gain: 0.18 },                                     // Tape (a rip)
+    { wave: "square", notes: [[620, 0.04], [0, 0.03], [420, 0.10]], gain: 0.05 },  // Punch (the time clock)
+  ];
+  let audio = null;
+  const unlock = () => {
+    if (audio) return;
+    try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; }
+  };
+  addEventListener("pointerdown", unlock);
+  addEventListener("keydown", unlock);
+  const playSound = (id) => {
+    const s = SOUNDS[id];
+    if (!audio || !s) return;
+    let t = audio.currentTime;
+    if (s.noise) {
+      const n = Math.floor(audio.sampleRate * s.noise);
+      const buf = audio.createBuffer(1, n, audio.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+      const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+      src.buffer = buf; f.type = "bandpass"; f.frequency.value = s.filter; g.gain.value = s.gain;
+      src.connect(f).connect(g).connect(audio.destination);
+      src.start(t);
+      return;
+    }
+    for (const [f, d] of s.notes) {
+      if (f > 0) {
+        const o = audio.createOscillator(), g = audio.createGain();
+        o.type = s.wave; o.frequency.value = f;
+        g.gain.setValueAtTime(s.gain || 0.08, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + d);
+        o.connect(g).connect(audio.destination);
+        o.start(t); o.stop(t + d);
+      }
+      t += d;
+    }
+  };
+
+  // --- Saving ---------------------------------------------------------------------------------
+  const SAVE_KEY = "boxes-in-boxes";
+  const saveState = (day, size, total) => {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify({ day, size, total })); } catch (e) {}
+  };
+
+  // --- Input ----------------------------------------------------------------------------------
+  const memory = new odin.WasmMemoryInterface();
+  const ex = () => memory.exports || {};
+  const logical = (e) => {
+    const r = cv.getBoundingClientRect();
+    return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
+  };
+  cv.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    cv.setPointerCapture(e.pointerId);
+    const [x, y] = logical(e);
+    if (ex().pointer_down) ex().pointer_down(x, y);
+  });
+  cv.addEventListener("pointermove", (e) => {
+    const [x, y] = logical(e);
+    if (ex().pointer_move) ex().pointer_move(x, y);
+  });
+  const up = (e) => {
+    const [x, y] = logical(e);
+    if (ex().pointer_up) ex().pointer_up(x, y);
+  };
+  cv.addEventListener("pointerup", up);
+  cv.addEventListener("pointercancel", up);
+  // One key does the next step: Space, Enter, or a gamepad's A.
+  addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code !== "Space" && e.code !== "Enter" && e.code !== "NumpadEnter") return;
+    e.preventDefault();
+    if (!e.repeat && ex().action) ex().action();
+  });
+  let padWas = false;
+  const pollPad = () => {
+    let now = false;
+    for (const p of (navigator.getGamepads ? navigator.getGamepads() : [])) {
+      if (p && p.buttons[0] && p.buttons[0].pressed) now = true;
+    }
+    if (now && !padWas && ex().action) ex().action();
+    padWas = now;
+    requestAnimationFrame(pollPad);
+  };
+  requestAnimationFrame(pollPad);
+
+  odin.runWasm("game.wasm", null, {
+    canvas: {
+      fill_rect: (x, y, w, h, rgb, alpha) => {
+        ctx.globalAlpha = alpha; ctx.fillStyle = css(rgb); ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;
+      },
+      quad,
+      play_sound: (id) => playSound(id),
+      draw_text: (x, y, ptr, len, rgb, scale, centered) => {
+        drawBitmapText(x, y, memory.loadString(ptr, len), rgb, scale, centered);
+      },
+      text_width: (ptr, len, scale) => measure(memory.loadString(ptr, len), scale),
+      save_state: (day, size, total) => saveState(day, size, total),
+    },
+  }, memory).then(() => {
+    try {
+      const s = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
+      if (s && ex().load_state) ex().load_state(s.day | 0, s.size | 0, s.total | 0);
+    } catch (e) {}
+  });
+</script>
+</body>
+</html>
