@@ -40,8 +40,9 @@ draws. Saving happens in `step`, so it needs real frames.
 ## Release and safety rules (from the vault's `Home.md`)
 
 - Never `git push` or ship unless the user says so ("push" means `git push`; "ship" means itch.io).
-- GitHub Pages is the default and comes first; making the repo public and enabling Pages is the user's call.
-  `tools/pages.sh` builds `docs/`. No GitHub remote yet.
+- GitHub Pages: the repo is public (https://github.com/playdeezgames/boxes-in-boxes) and Pages serves `main`
+  `/docs` at https://playdeezgames.github.io/boxes-in-boxes/ (since December 8, 2026). To update it, run
+  `tools/pages.sh`, commit `docs/`, and push only when the user says push.
 - itch.io: no page and no release booked. `tools/ship.sh` (TARGET `thegrumpygamedev/boxes-in-boxes:html`)
   and the `shippit.sh` wrapper push only with `--push`, only on the user's "ship", after `ship_today` in
   Coxswain. Release-standard files (`ITCH_DESCRIPTION.md`, cover, screenshots, devlog) are not made yet.
