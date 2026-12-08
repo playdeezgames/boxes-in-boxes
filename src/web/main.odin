@@ -167,8 +167,13 @@ draw_box :: proc(r: game.Rect, number: int, open: bool, flap_t: f32, filled: boo
 		if tape > 0 {
 			tw := w * tape
 			quad(x + d / 2 - 1, my + 2, x + d / 2 - 1 + tw, my + 2, x + d / 2 + 1 + tw, my - 2, x + d / 2 + 1, my - 2, TAPE, 0.92)
-			// The tape runs on down the front a little at the start.
-			fill_rect(x + d / 2 - 2, my + 2, 3, (y - my) + 6, TAPE, 0.92)
+			// Once pulled all the way across, the tape wraps down the visible right side face (the
+			// strip's top follows the face's slanted top edge; its sides are vertical, like the face's).
+			if tape >= 1 {
+				cx := x + w + d / 2
+				l := min(h * 0.3, 10)
+				quad(cx - 1.5, my + 1.5, cx + 1.5, my - 1.5, cx + 1.5, my - 1.5 + l, cx - 1.5, my + 1.5 + l, TAPE, 0.92)
+			}
 		}
 	}
 	// The box's number, stencilled on the front.

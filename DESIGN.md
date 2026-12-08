@@ -29,3 +29,9 @@ Started December 8, 2026. The vault note is `splorr/Games/Boxes in Boxes.md`; th
 - **Look:** a dull warehouse wall, a strip light, cardboard boxes in three-quarter view drawn as shapes,
   m5x7 bitmap text, small synthesised sounds (pick, thud, miss, flap, tape rip, time clock).
 - **Title:** "Boxes in Boxes" is a working name; the repo name follows it.
+
+## The user's findings
+
+- December 8, 2026: the vertical piece of tape was on the left of the box; with the three-quarter view it
+  belongs on the right. Fixed the same day: the tape now wraps down the visible right side face once it is
+  pulled all the way across, and the left piece is gone.
