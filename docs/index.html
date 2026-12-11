@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Boxes in Boxes</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #1e1d1a; color: #8a8678; font: 12px/1.4 monospace; }
+  html, body { margin: 0; height: 100%; background: #050a07; color: #6f9a7a; font: 12px/1.4 monospace; }
   body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
   canvas { touch-action: none; display: block; cursor: pointer; }
   footer { margin-top: 8px; text-align: center; max-width: 90vw; }
-  footer a { color: #c8c2b0; }
+  footer a { color: #d8f5dc; }
 </style>
 </head>
 <body>
@@ -22,17 +22,21 @@
 <script type="text/javascript" src="odin.js"></script>
 <script>
   // Logical size matches LOGICAL_W / LOGICAL_H in game/game.odin. The backing store is drawn at the zoom,
-  // so shapes are smooth while the bitmap text stays crisp at a whole-number scale.
-  const W = 240, H = 192;
+  // so lines are smooth while the bitmap text stays crisp at a whole-number scale.
+  const W = 320, H = 200;
   const cv = document.getElementById("screen");
   const ctx = cv.getContext("2d");
   let zoom = 1;
   const css = (rgb) => "#" + (rgb >>> 0).toString(16).padStart(6, "0");
 
+  // The zoom counts device pixels, so high-density screens get a larger whole-number scale.
   const fit = () => {
-    zoom = Math.max(1, Math.floor(Math.min(innerWidth / W, (innerHeight - 56) / H))); // room for the footer
+    const dpr = window.devicePixelRatio || 1;
+    const foot = document.querySelector("footer");
+    const room = foot && foot.offsetHeight ? foot.offsetHeight + 16 : 0;
+    zoom = Math.max(1, Math.floor(Math.min(innerWidth * dpr / W, (innerHeight - room) * dpr / H)));
     cv.width = W * zoom; cv.height = H * zoom;
-    cv.style.width = W * zoom + "px"; cv.style.height = H * zoom + "px";
+    cv.style.width = W * zoom / dpr + "px"; cv.style.height = H * zoom / dpr + "px";
     ctx.setTransform(zoom, 0, 0, zoom, 0, 0);
     ctx.imageSmoothingEnabled = false;
   };
@@ -97,10 +101,26 @@
   };
 
   // --- Shapes ---------------------------------------------------------------------------------
-  const quad = (x1, y1, x2, y2, x3, y3, x4, y4, rgb, alpha) => {
-    ctx.globalAlpha = alpha; ctx.fillStyle = css(rgb);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.lineTo(x4, y4); ctx.closePath(); ctx.fill();
-    ctx.globalAlpha = 1;
+  // Load the Truck's wireframe: filled polygons (so near faces hide far lines) with thin outlines.
+  const memory = new odin.WasmMemoryInterface();
+  const ex = () => memory.exports || {};
+  const poly = (ptr, n, fill, fillAlpha, line, dashed) => {
+    const p = new Float32Array(memory.memory.buffer, ptr, n * 2);
+    ctx.beginPath();
+    ctx.moveTo(p[0], p[1]);
+    for (let i = 1; i < n; i++) ctx.lineTo(p[i * 2], p[i * 2 + 1]);
+    ctx.closePath();
+    if (fillAlpha > 0) { ctx.globalAlpha = fillAlpha; ctx.fillStyle = css(fill); ctx.fill(); ctx.globalAlpha = 1; }
+    ctx.strokeStyle = css(line);
+    ctx.lineWidth = 0.8;
+    ctx.lineJoin = "round";
+    if (dashed) ctx.setLineDash([2, 2]);
+    ctx.stroke();
+    if (dashed) ctx.setLineDash([]);
+  };
+  const line = (x1, y1, x2, y2, rgb) => {
+    ctx.strokeStyle = css(rgb); ctx.lineWidth = 0.6;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
   };
 
   // --- Sound ----------------------------------------------------------------------------------
@@ -111,7 +131,7 @@
     { wave: "triangle", notes: [[140, 0.06], [110, 0.08]], gain: 0.08 },           // Miss
     { noise: 0.07, filter: 900, gain: 0.25 },                                      // Flap
     { noise: 0.30, filter: 2600, gain: 0.18 },                                     // Tape (a rip)
-    { wave: "square", notes: [[620, 0.04], [0, 0.03], [420, 0.10]], gain: 0.05 },  // Punch (the time clock)
+    { wave: "square", notes: [[392, 0.08], [523, 0.08], [659, 0.14]], gain: 0.05 }, // Full (a truckload)
   ];
   let audio = null;
   const unlock = () => {
@@ -150,13 +170,13 @@
 
   // --- Saving ---------------------------------------------------------------------------------
   const SAVE_KEY = "boxes-in-boxes";
-  const saveState = (day, size, total) => {
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify({ day, size, total })); } catch (e) {}
+  // Truckloads packed, cartons in the current truckload, small boxes ever packed, seconds on this truckload.
+  // (Saves from before December 11, 2026 held a day and a box number; they have none of these and are ignored.)
+  const saveState = (loads, cartons, total, secs) => {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify({ loads, cartons, total, secs })); } catch (e) {}
   };
 
   // --- Input ----------------------------------------------------------------------------------
-  const memory = new odin.WasmMemoryInterface();
-  const ex = () => memory.exports || {};
   const logical = (e) => {
     const r = cv.getBoundingClientRect();
     return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
@@ -198,21 +218,20 @@
 
   odin.runWasm("game.wasm", null, {
     canvas: {
-      fill_rect: (x, y, w, h, rgb, alpha) => {
-        ctx.globalAlpha = alpha; ctx.fillStyle = css(rgb); ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;
-      },
-      quad,
+      clear_screen: (rgb) => { ctx.fillStyle = css(rgb); ctx.fillRect(0, 0, W, H); },
+      poly,
+      line,
       play_sound: (id) => playSound(id),
       draw_text: (x, y, ptr, len, rgb, scale, centered) => {
         drawBitmapText(x, y, memory.loadString(ptr, len), rgb, scale, centered);
       },
       text_width: (ptr, len, scale) => measure(memory.loadString(ptr, len), scale),
-      save_state: (day, size, total) => saveState(day, size, total),
+      save_state: (loads, cartons, total, secs) => saveState(loads, cartons, total, secs),
     },
   }, memory).then(() => {
     try {
       const s = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
-      if (s && ex().load_state) ex().load_state(s.day | 0, s.size | 0, s.total | 0);
+      if (s && "loads" in s && ex().load_state) ex().load_state(s.loads | 0, s.cartons | 0, s.total | 0, s.secs | 0);
     } catch (e) {}
   });
 </script>

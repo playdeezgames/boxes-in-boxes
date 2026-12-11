@@ -1,48 +1,57 @@
 // Rules and state for Boxes in Boxes. No browser imports: the web layer draws and routes input.
 //
-// The loop, always the same: drag the box into the box, close the flaps, tape it shut. The box you
-// just taped is the next one to go in, and a slightly bigger empty box arrives. A shift is eight
-// hours on the clock (eight real minutes) with a quota, then a shift report. The next shift is the same.
+// The loop, always the same: put eight small boxes into the carton, close the flaps, tape it shut. The
+// taped carton goes to the truck and an empty one arrives. Twenty-four cartons make a truckload (the
+// same 24 boxes Load the Truck carries), then a results card, and the next truckload is the same.
 package game
 
-LOGICAL_W :: 240
-LOGICAL_H :: 192
+LOGICAL_W :: 320
+LOGICAL_H :: 200
 
-SHIFT_SECONDS :: f32(480) // 9:00 AM to 5:00 PM, one real minute per hour
-QUOTA :: 80
-FIRST_SIZE :: 2 // the first open box is No. 2; No. 1 is the first box to go in
-FLAP_SECONDS :: f32(0.25)
-SWAP_SECONDS :: f32(0.7)
-REPORT_LOCK :: f32(1.0) // a report ignores clicks this long, so a late tape stroke does not skip it
+BOXES_PER_CARTON :: 8 // two by two by two
+CARTONS_PER_LOAD :: 24 // the truck in Load the Truck: 3 wide, 4 deep, 2 high
+FLAP_SECONDS :: f32(0.5)
+SWAP_SECONDS :: f32(1.0)
+DONE_LOCK :: f32(1.0) // the results card ignores clicks this long, so a late tape stroke does not skip it
 TAPE_DONE :: f32(0.97)
+BELT_SECONDS :: f32(0.35) // the conveyor brings the next small box this fast
+TAPE_START_MAX :: f32(0.35) // a tape stroke starts in the left part of the seam
 
 Rect :: struct {
 	x, y, w, h: f32,
 }
 
-FLOOR_Y :: f32(150)
-OPEN_BOX :: Rect{128, 90, 84, 60} // the box being filled
-INNER_REST :: Rect{32, 108, 56, 42} // where the box going in waits
+// Where things are on screen, in logical pixels. The web layer sets it from its 3D projection, so the
+// hit areas match what is drawn; the default is only for the tests.
+Layout :: struct {
+	rest:    Rect, // the small box waiting to go in
+	drop:    Rect, // a dragged box whose centre is let go here goes in
+	flaps:   Rect, // a click here closes the flaps
+	tape:    Rect, // a tape stroke starts here
+	tape_x0: f32, // the seam's left end on screen
+	tape_x1: f32, // and its right end
+}
 
-// Where a dropped box counts as in the open box (its centre must land here).
-DROP_ZONE :: Rect{OPEN_BOX.x - 10, OPEN_BOX.y - 34, OPEN_BOX.w + 20, OPEN_BOX.h + 34}
-// A click here closes the flaps (the box and its open flaps).
-FLAP_ZONE :: Rect{OPEN_BOX.x - 18, OPEN_BOX.y - 36, OPEN_BOX.w + 36, OPEN_BOX.h + 36}
-// A tape stroke starts on the top of the box, in its left part, and is pulled to the right.
-TAPE_ZONE :: Rect{OPEN_BOX.x - 8, OPEN_BOX.y - 20, OPEN_BOX.w + 24, 30}
-TAPE_START_MAX :: OPEN_BOX.x + OPEN_BOX.w * 0.35
+DEFAULT_LAYOUT :: Layout {
+	rest    = {30, 120, 30, 30},
+	drop    = {120, 60, 90, 70},
+	flaps   = {100, 40, 130, 120},
+	tape    = {110, 70, 110, 24},
+	tape_x0 = 118,
+	tape_x1 = 212,
+}
 
 Phase :: enum {
 	Title,
 	Work,
-	Report,
+	Done, // the truckload is packed; the results card
 }
 
 Stage :: enum {
-	Drag, // the box waits to be dragged in
-	Flaps, // in; the flaps wait to be closed
+	Pack, // small boxes go in, one at a time
+	Flaps, // eight in; the flaps wait to be closed
 	Tape, // closed; the tape waits
-	Swap, // taped; it slides over and a bigger box arrives
+	Swap, // taped; it goes to the truck and an empty carton arrives
 }
 
 // Order matches SOUNDS in web/index.html.
@@ -52,50 +61,59 @@ Sound :: enum i32 {
 	Miss,
 	Flap,
 	Tape,
-	Punch,
+	Full, // the truckload is packed
 }
 
 Game :: struct {
-	phase:       Phase,
-	stage:       Stage,
-	day:         int, // the shift being worked, or just finished on the report
-	size:        int, // the open box's number; the box going in is size - 1
-	shift_boxes: int,
-	total_boxes: int,
-	clock:       f32, // seconds into the shift
-	anim:        f32, // seconds into the swap, or into the report
-	closing:     bool,
-	flap_t:      f32, // 0 open, 1 closed
-	dragging:    bool,
-	inner:       Rect, // where the box going in is drawn
-	grab_x:      f32,
-	grab_y:      f32,
-	taping:      bool,
-	tape:        f32, // 0..1 across the top
-	sounds:      [16]Sound,
-	nsounds:     int,
-	save_due:    bool,
+	phase:    Phase,
+	stage:    Stage,
+	loads:    int, // truckloads packed
+	cartons:  int, // cartons taped in the current truckload
+	packed:   int, // small boxes in the open carton
+	total:    int, // small boxes ever packed
+	time:     f32, // seconds on the current truckload
+	anim:     f32, // seconds into the swap, or into the results card
+	closing:  bool,
+	flap_t:   f32, // 0 open, 1 closed
+	dragging: bool,
+	hold_x:   f32, // the dragged box's centre on screen
+	hold_y:   f32,
+	grab_dx:  f32,
+	grab_dy:  f32,
+	taping:   bool,
+	tape:     f32, // 0..1 along the seam
+	belt:     f32, // 0..1: the next small box riding the conveyor to the end; 1 is there to take
+	layout:   Layout,
+	sounds:   [16]Sound,
+	nsounds:  int,
+	save_due: bool,
 }
 
 new_game :: proc() -> Game {
 	g: Game
 	g.phase = .Title
-	g.day = 1
-	g.size = FIRST_SIZE
-	g.inner = INNER_REST
+	g.layout = DEFAULT_LAYOUT
+	g.belt = 1
 	return g
 }
 
-// Restore a saved day, box number and total. Values out of range are ignored.
-load :: proc(g: ^Game, day, size, total: int) {
-	if day < 1 || size < FIRST_SIZE || total < 0 || total < size - FIRST_SIZE {return}
-	g.day = day
-	g.size = size
-	g.total_boxes = total
+// Restore saved progress: truckloads, cartons in the current truckload, boxes ever packed, seconds on
+// the current truckload. Values out of range are ignored.
+load :: proc(g: ^Game, loads, cartons, total, secs: int) {
+	if loads < 0 || cartons < 0 || cartons >= CARTONS_PER_LOAD || secs < 0 {return}
+	if total < (loads * CARTONS_PER_LOAD + cartons) * BOXES_PER_CARTON {return}
+	g.loads = loads
+	g.cartons = cartons
+	g.total = total
+	g.time = f32(secs)
 }
 
 inside :: proc(r: Rect, x, y: f32) -> bool {
 	return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+centre :: proc(r: Rect) -> (x, y: f32) {
+	return r.x + r.w / 2, r.y + r.h / 2
 }
 
 sound :: proc(g: ^Game, s: Sound) {
@@ -113,26 +131,40 @@ take_sound :: proc(g: ^Game) -> (s: Sound, ok: bool) {
 	return s, true
 }
 
-clock_in :: proc(g: ^Game) {
+// An empty, open carton.
+new_carton :: proc(g: ^Game) {
+	g.stage = .Pack
+	g.packed = 0
+	g.flap_t = 0
+	g.tape = 0
+	g.closing = false
+}
+
+start_work :: proc(g: ^Game) {
 	g.phase = .Work
-	g.clock = 0
-	g.shift_boxes = 0
-	sound(g, .Punch)
+	new_carton(g)
+	sound(g, .Pick)
 }
 
-quota_met :: proc(g: ^Game) -> bool {
-	return g.shift_boxes >= QUOTA
+// The next truckload, from the results card. It is the same as the last.
+next_load :: proc(g: ^Game) {
+	g.cartons = 0
+	g.time = 0
+	start_work(g)
 }
 
-// Minutes since midnight on the shift clock.
-clock_minutes :: proc(g: ^Game) -> int {
-	return 9 * 60 + int(min(g.clock, SHIFT_SECONDS) / SHIFT_SECONDS * 480)
+// The next small box is at the end of the conveyor, ready to take.
+box_ready :: proc(g: ^Game) -> bool {
+	return g.belt >= 1
 }
 
 drop_in :: proc(g: ^Game) {
 	g.dragging = false
-	g.stage = .Flaps
+	g.belt = 0 // the conveyor moves up one
+	g.packed += 1
+	g.total += 1
 	sound(g, .Drop)
+	if g.packed >= BOXES_PER_CARTON {g.stage = .Flaps}
 }
 
 close_flaps :: proc(g: ^Game) {
@@ -146,76 +178,66 @@ finish_tape :: proc(g: ^Game) {
 	g.tape = 1
 	g.stage = .Swap
 	g.anim = 0
-	g.shift_boxes += 1
-	g.total_boxes += 1
 	sound(g, .Tape)
 }
 
-// The next shift, from the report.
-next_shift :: proc(g: ^Game) {
-	g.day += 1
-	g.save_due = true
-	clock_in(g)
+tape_at :: proc(g: ^Game, x: f32) -> f32 {
+	l := g.layout
+	return clamp((x - l.tape_x0) / (l.tape_x1 - l.tape_x0), 0, 1)
 }
 
 pointer_down :: proc(g: ^Game, x, y: f32) {
 	switch g.phase {
 	case .Title:
-		clock_in(g)
-	case .Report:
-		if g.anim >= REPORT_LOCK {next_shift(g)}
+		start_work(g)
+	case .Done:
+		if g.anim >= DONE_LOCK {next_load(g)}
 	case .Work:
 		switch g.stage {
-		case .Drag:
-			if inside(g.inner, x, y) {
+		case .Pack:
+			if box_ready(g) && inside(g.layout.rest, x, y) {
+				cx, cy := centre(g.layout.rest)
 				g.dragging = true
-				g.grab_x = x - g.inner.x
-				g.grab_y = y - g.inner.y
+				g.hold_x, g.hold_y = cx, cy
+				g.grab_dx, g.grab_dy = x - cx, y - cy
 				sound(g, .Pick)
 			}
 		case .Flaps:
-			if inside(FLAP_ZONE, x, y) {close_flaps(g)}
+			if inside(g.layout.flaps, x, y) {close_flaps(g)}
 		case .Tape:
-			if inside(TAPE_ZONE, x, y) && x < TAPE_START_MAX {
+			if inside(g.layout.tape, x, y) && tape_at(g, x) <= TAPE_START_MAX {
 				g.taping = true
-				g.tape = tape_at(x)
+				g.tape = tape_at(g, x)
 			}
 		case .Swap:
 		}
 	}
 }
 
-tape_at :: proc(x: f32) -> f32 {
-	return clamp((x - OPEN_BOX.x) / OPEN_BOX.w, 0, 1)
-}
-
 pointer_move :: proc(g: ^Game, x, y: f32) {
 	if g.phase != .Work {return}
 	if g.dragging {
-		g.inner.x = clamp(x - g.grab_x, -g.inner.w / 2, LOGICAL_W - g.inner.w / 2)
-		g.inner.y = clamp(y - g.grab_y, 0, FLOOR_Y - g.inner.h)
+		g.hold_x = clamp(x - g.grab_dx, 0, LOGICAL_W)
+		g.hold_y = clamp(y - g.grab_dy, 0, LOGICAL_H)
 	}
 	if g.taping {
-		g.tape = max(g.tape, tape_at(x))
+		g.tape = max(g.tape, tape_at(g, x))
 		if g.tape >= TAPE_DONE {finish_tape(g)}
 	}
 }
 
 pointer_up :: proc(g: ^Game, x, y: f32) {
 	if g.dragging {
-		cx := g.inner.x + g.inner.w / 2
-		cy := g.inner.y + g.inner.h / 2
-		if inside(DROP_ZONE, cx, cy) {
+		if inside(g.layout.drop, g.hold_x, g.hold_y) {
 			drop_in(g)
 		} else {
 			g.dragging = false
-			g.inner = INNER_REST
 			sound(g, .Miss)
 		}
 	}
 	if g.taping {
 		g.taping = false
-		g.tape = 0 // a stroke not pulled all the way across comes off
+		g.tape = 0 // a stroke not pulled all the way along comes off
 	}
 }
 
@@ -223,13 +245,13 @@ pointer_up :: proc(g: ^Game, x, y: f32) {
 action :: proc(g: ^Game) {
 	switch g.phase {
 	case .Title:
-		clock_in(g)
-	case .Report:
-		if g.anim >= REPORT_LOCK {next_shift(g)}
+		start_work(g)
+	case .Done:
+		if g.anim >= DONE_LOCK {next_load(g)}
 	case .Work:
 		switch g.stage {
-		case .Drag:
-			drop_in(g)
+		case .Pack:
+			if box_ready(g) {drop_in(g)}
 		case .Flaps:
 			close_flaps(g)
 		case .Tape:
@@ -240,27 +262,16 @@ action :: proc(g: ^Game) {
 }
 
 update :: proc(g: ^Game, dt: f32) {
-	if g.phase == .Title {return}
-	if g.phase == .Work {
-		g.clock += dt
-		if g.clock >= SHIFT_SECONDS {
-			g.clock = SHIFT_SECONDS
-			g.phase = .Report
-			g.anim = 0
-			if g.dragging {
-				g.dragging = false
-				g.inner = INNER_REST
-			}
-			if g.taping {
-				g.taping = false
-				g.tape = 0
-			}
-			g.save_due = true
-			sound(g, .Punch)
-		}
-	} else if g.phase == .Report && g.stage != .Swap {
+	switch g.phase {
+	case .Title:
+		return
+	case .Done:
 		g.anim += dt
+		return
+	case .Work:
+		g.time += dt
 	}
+	g.belt = min(g.belt + dt / BELT_SECONDS, 1)
 	if g.closing {
 		g.flap_t += dt / FLAP_SECONDS
 		if g.flap_t >= 1 {
@@ -272,45 +283,25 @@ update :: proc(g: ^Game, dt: f32) {
 	if g.stage == .Swap {
 		g.anim += dt
 		if g.anim >= SWAP_SECONDS {
-			g.size += 1
-			g.stage = .Drag
-			g.inner = INNER_REST
-			g.tape = 0
-			g.flap_t = 0
+			g.cartons += 1
 			g.anim = 0
-			g.save_due = true // saved once the number has gone up, so a reload does not repeat a box
+			g.save_due = true // saved once the carton has counted, so a reload does not repeat it
+			if g.cartons >= CARTONS_PER_LOAD {
+				g.phase = .Done
+				g.loads += 1
+				sound(g, .Full)
+			} else {
+				new_carton(g)
+			}
 		}
 	}
 }
 
-itoa :: proc(buf: []u8, n: int) -> string {
-	tmp: [20]u8
-	i := len(tmp)
-	v := max(n, 0)
-	if v == 0 {
-		i -= 1
-		tmp[i] = '0'
-	}
-	for v > 0 && i > 0 {
-		i -= 1
-		tmp[i] = u8('0' + v % 10)
-		v /= 10
-	}
-	k := copy(buf, tmp[i:])
-	return string(buf[:k])
+// What is saved. On the results card the finished truckload has counted and the next starts from zero.
+saved_cartons :: proc(g: ^Game) -> int {
+	return g.phase == .Done ? 0 : g.cartons
 }
 
-// "9:05 AM" style, into buf.
-clock_text :: proc(buf: []u8, minutes: int) -> string {
-	h := minutes / 60
-	m := minutes % 60
-	h12 := h % 12
-	if h12 == 0 {h12 = 12}
-	a: [8]u8
-	k := copy(buf, itoa(a[:], h12))
-	k += copy(buf[k:], ":")
-	if m < 10 {k += copy(buf[k:], "0")}
-	k += copy(buf[k:], itoa(a[:], m))
-	k += copy(buf[k:], h < 12 ? " AM" : " PM")
-	return string(buf[:k])
+saved_seconds :: proc(g: ^Game) -> int {
+	return g.phase == .Done ? 0 : int(g.time)
 }

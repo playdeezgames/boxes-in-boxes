@@ -5,8 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project
 
 **Boxes in Boxes** (working name) is a browser game about putting boxes into other boxes as a boring,
-repetitive task: drag the box in, close the flaps, tape it, forever, in eight-minute shifts with a quota and
-a shift report. Odin compiled to `js_wasm32`. Started December 8, 2026. `DESIGN.md` separates the user's
+repetitive task: take small boxes off a conveyor and put eight in a carton, close the flaps, tape it; 24
+cartons make a truckload (Load the Truck's 24 boxes), then a results card and the next identical truckload.
+Since December 11, 2026 it is drawn in Load the Truck's wireframe 3D look. Odin compiled to `js_wasm32`. Started December 8, 2026. `DESIGN.md` separates the user's
 decisions from provisional choices; record any new rule there with the date. **The boredom is the design:**
 do not add variety, upgrades or escalation, and do not treat the repetition as a problem.
 
@@ -14,9 +15,11 @@ do not add variety, upgrades or escalation, and do not treat the repetition as a
 
 - `game/`: all rules and state (stages, shift clock, report, save values, a sound queue). No JS, no
   `core:os`. `game_test.odin` is `#+build !js`.
-- `src/web/main.odin` (`#+build js`): drawing (boxes as quads) and input routing; imports `bib:game` through
+- `src/web/main.odin` (`#+build js`): a fixed-camera wireframe 3D scene (Load the Truck's palette,
+  projection and filled-polygon hidden-line drawing), the truck inset, and input routing. It sets
+  `game.Layout`, the screen areas the rules hit-test, from its projection. Imports `bib:game` through
   `-collection:bib=.`.
-- `web/index.html`: the canvas shim (`fill_rect`, `quad`, m5x7 bitmap text, Web Audio sounds in `SOUNDS`,
+- `web/index.html`: the canvas shim (`clear_screen`, `poly`, `line`, m5x7 bitmap text, Web Audio sounds in `SOUNDS`,
   ordered like `game.Sound`), pointer, key and gamepad input, `localStorage` saving, footer back links. No
   LootLocker feedback link yet.
 
@@ -29,7 +32,8 @@ python3 -m http.server -d build/web 8062
 ```
 
 The browser pane throttles frames between tool calls; `memory.exports.qa_advance(secs)` steps the game and
-draws. Saving happens in `step`, so it needs real frames.
+draws; `qa_state()` and `qa_point(which, axis)` read the state and the hit areas. The exports are null until
+the wasm has loaded, so wait a moment after a reload. Saving happens in `step`, so it needs real frames.
 
 ## External resources
 
