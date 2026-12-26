@@ -1,7 +1,7 @@
 # Boxes in Boxes: design record
 
 Started December 8, 2026. The vault note is `splorr/Games/Boxes in Boxes.md`; the idea's history is
-`splorr/Concepts/Boxes in boxes.md`.
+in its "The original idea" section.
 
 ## The user's decisions
 
